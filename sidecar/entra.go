@@ -22,7 +22,8 @@ func (l entraLoop) run(ctx context.Context) error {
 		wait := l.interval
 		if err := l.refresh(ctx); err != nil {
 			l.logger.Warn("Entra token file not refreshed", "error", err)
-			wait = 10 * time.Second
+			// SPIRE issues a new pod's identity seconds after it starts, and the app waits on this file.
+			wait = 2 * time.Second
 		}
 		if !sleep(ctx, wait) {
 			return ctx.Err()
