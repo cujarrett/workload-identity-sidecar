@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,7 +25,8 @@ const (
 	awsFirstRetryInterval = 2 * time.Second
 )
 
-// awsBinding is one AWS resource binding: a folder holding role-arn, and a profile name.
+// awsBinding is a folder and the profile name its credentials go under.
+// AWS_BINDINGS folders hold role-arn. KEY_BINDINGS folders hold a key and an endpoint.
 type awsBinding struct {
 	dir     string
 	profile string
@@ -36,15 +38,17 @@ type assumeRoleAPI interface {
 }
 
 type awsLoop struct {
-	bindings  []awsBinding
-	credsFile string
-	audience  string
-	sts       assumeRoleAPI
-	fetchSVID svidFetcher
-	logger    *slog.Logger
+	bindings []awsBinding
+	// keyBindings are in-cluster services that speak an AWS API and issue their own keys.
+	keyBindings []awsBinding
+	credsFile   string
+	audience    string
+	sts         assumeRoleAPI
+	fetchSVID   svidFetcher
+	logger      *slog.Logger
 }
 
-func newAWSLoop(pairs string, logger *slog.Logger, fetchSVID svidFetcher) *awsLoop {
+func newAWSLoop(pairs, keyPairs string, logger *slog.Logger, fetchSVID svidFetcher) *awsLoop {
 	// Regional, not the global endpoint. The mesh egress allowlist only permits this host.
 	endpoint := envOr("STS_ENDPOINT", "https://sts.us-east-1.amazonaws.com")
 	// AssumeRoleWithWebIdentity is unsigned. The token is the proof, so no credentials are needed.
@@ -54,8 +58,9 @@ func newAWSLoop(pairs string, logger *slog.Logger, fetchSVID svidFetcher) *awsLo
 		Credentials:  aws.AnonymousCredentials{},
 	})
 	return &awsLoop{
-		bindings:  parseAWSBindings(pairs),
-		credsFile: os.Getenv("CREDS_FILE"),
+		bindings:    parseAWSBindings(pairs),
+		keyBindings: parseAWSBindings(keyPairs),
+		credsFile:   os.Getenv("CREDS_FILE"),
 		// Must match a client ID on the AWS identity provider, or STS refuses the token.
 		audience:  envOr("STS_AUDIENCE", "sts.amazonaws.com"),
 		sts:       client,
@@ -93,15 +98,40 @@ func (l *awsLoop) run(ctx context.Context) error {
 	}
 }
 
-// refresh trades one JWT-SVID for STS credentials per binding.
-// It writes the file only when every binding succeeds, so the app never sees a partial set.
+// refresh writes one profile per binding.
+// It writes the files only when every binding succeeds, so the app never sees a partial set.
 func (l *awsLoop) refresh(ctx context.Context) error {
+	var creds, config strings.Builder
+	if len(l.bindings) > 0 {
+		if err := l.assumeRoles(ctx, &creds); err != nil {
+			return err
+		}
+	}
+	for _, b := range l.keyBindings {
+		if err := addKeyProfile(b, &creds, &config); err != nil {
+			return fmt.Errorf("binding %s not ready: %w", b.profile, err)
+		}
+	}
+
+	// The endpoint goes first. An app that found a key without one would call AWS with it.
+	if len(l.keyBindings) > 0 {
+		if err := writeFile(filepath.Join(filepath.Dir(l.credsFile), "config"), config.String(), 0o600); err != nil {
+			return err
+		}
+	}
+	if err := writeFile(l.credsFile, creds.String(), 0o600); err != nil {
+		return err
+	}
+	l.logger.Info("AWS credentials file updated", "path", l.credsFile)
+	return nil
+}
+
+// assumeRoles trades one JWT-SVID for STS credentials per binding.
+func (l *awsLoop) assumeRoles(ctx context.Context, creds *strings.Builder) error {
 	token, err := l.fetchSVID(ctx, l.audience)
 	if err != nil {
 		return err
 	}
-
-	var file strings.Builder
 	for _, b := range l.bindings {
 		roleARN, err := readFile(b.dir, "role-arn")
 		if err != nil {
@@ -121,13 +151,28 @@ func (l *awsLoop) refresh(ctx context.Context) error {
 		if out.Credentials == nil {
 			return fmt.Errorf("STS returned no credentials for profile %s", b.profile)
 		}
-		writeProfile(&file, b.profile, out)
+		writeProfile(creds, b.profile, out)
 	}
+	return nil
+}
 
-	if err := writeFile(l.credsFile, file.String(), 0o600); err != nil {
+// addKeyProfile copies a service's own key into a profile, with the endpoint that accepts it.
+// The endpoint goes in the config file, the only place every AWS SDK reads one from.
+func addKeyProfile(b awsBinding, creds, config *strings.Builder) error {
+	keyID, err := readFile(b.dir, "access-key-id")
+	if err != nil {
 		return err
 	}
-	l.logger.Info("AWS credentials file updated", "path", l.credsFile)
+	secret, err := readFile(b.dir, "secret-access-key")
+	if err != nil {
+		return err
+	}
+	endpoint, err := readFile(b.dir, "endpoint")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(creds, "[%s]\naws_access_key_id = %s\naws_secret_access_key = %s\n\n", b.profile, keyID, secret)
+	fmt.Fprintf(config, "[profile %s]\nendpoint_url = %s\n\n", b.profile, endpoint)
 	return nil
 }
 

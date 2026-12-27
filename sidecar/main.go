@@ -28,8 +28,9 @@ func main() {
 
 	var loops []func(context.Context) error
 
-	if v := os.Getenv("AWS_BINDINGS"); v != "" {
-		loops = append(loops, newAWSLoop(v, logger, fetchSVID).run)
+	awsPairs, keyPairs := os.Getenv("AWS_BINDINGS"), os.Getenv("KEY_BINDINGS")
+	if awsPairs != "" || keyPairs != "" {
+		loops = append(loops, newAWSLoop(awsPairs, keyPairs, logger, fetchSVID).run)
 	}
 
 	if path := os.Getenv("ENTRA_FEDERATED_TOKEN_FILE"); path != "" {

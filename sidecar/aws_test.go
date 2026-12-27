@@ -136,3 +136,82 @@ func TestAWSRefreshWaitsForBindingFiles(t *testing.T) {
 		t.Fatal("expected an error while the binding has no role-arn yet")
 	}
 }
+
+func seedKeyBinding(t *testing.T, endpoint string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, value := range map[string]string{"access-key-id": "GK1", "secret-access-key": "s3cret", "endpoint": endpoint} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// A pod can bind AWS and in-cluster services at once, and both land in the same files.
+func TestAWSRefreshMixesRolesAndKeys(t *testing.T) {
+	credsFile := filepath.Join(t.TempDir(), "credentials")
+	l := &awsLoop{
+		bindings: []awsBinding{{seedBinding(t, "arn:aws:iam::000000000000:role/nosql"), "nosql"}},
+		keyBindings: []awsBinding{
+			{seedKeyBinding(t, "https://s3.example.dev"), "files"},
+			{seedKeyBinding(t, "https://db.example.svc:8000"), "table"},
+		},
+		credsFile: credsFile,
+		sts:       &fakeSTS{},
+		fetchSVID: fakeSVID,
+		logger:    quietLogger(),
+	}
+	if err := l.refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+
+	creds, err := os.ReadFile(credsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"[nosql]\naws_access_key_id = AKID-nosql\n", "[files]\naws_access_key_id = GK1\naws_secret_access_key = s3cret\n"} {
+		if !strings.Contains(string(creds), want) {
+			t.Errorf("credentials file is missing %q:\n%s", want, creds)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(filepath.Dir(credsFile), "config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[profile files]\nendpoint_url = https://s3.example.dev\n\n[profile table]\nendpoint_url = https://db.example.svc:8000\n\n"
+	if string(got) != want {
+		t.Errorf("config file:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A pod with only in-cluster services never needs AWS or a SPIRE identity.
+func TestAWSRefreshKeysAloneSkipSTS(t *testing.T) {
+	l := &awsLoop{
+		keyBindings: []awsBinding{{seedKeyBinding(t, "https://s3.example.dev"), "files"}},
+		credsFile:   filepath.Join(t.TempDir(), "credentials"),
+		fetchSVID: func(context.Context, string) (string, error) {
+			t.Error("asked for an SVID with no AWS binding")
+			return "", nil
+		},
+		logger: quietLogger(),
+	}
+	if err := l.refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+}
+
+func TestAWSRefreshWaitsForKeyFiles(t *testing.T) {
+	credsFile := filepath.Join(t.TempDir(), "credentials")
+	l := &awsLoop{
+		keyBindings: []awsBinding{{t.TempDir(), "files"}},
+		credsFile:   credsFile,
+		logger:      quietLogger(),
+	}
+	if err := l.refresh(context.Background()); err == nil {
+		t.Fatal("expected an error while the key has not arrived")
+	}
+	if _, err := os.Stat(credsFile); err == nil {
+		t.Error("wrote a credentials file with no key in it")
+	}
+}
