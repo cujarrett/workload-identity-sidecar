@@ -8,7 +8,7 @@ One Go binary, built from `sidecar/` by `sidecar/Dockerfile`. It talks to the SP
 
 It waits for the socket at `/var/run/secrets/spiffe.io/api.sock`, then runs each loop whose env var is set:
 
-- **AWS** (`AWS_BINDINGS`, `aws.go`): trades a JWT-SVID with STS per binding and writes `CREDS_FILE`.
+- **AWS** (`AWS_BINDINGS`, `aws.go`): trades a JWT-SVID with STS per binding and writes `CREDS_FILE`. `KEY_BINDINGS` adds in-cluster services that issue their own keys.
 - **Entra** (`ENTRA_FEDERATED_TOKEN_FILE`, `entra.go`): writes a fresh JWT-SVID for the app's Azure SDK to trade.
 - **Secrets** (`SECRET_BINDINGS`, `secrets.go`): fetches a ManagedSecret's value and writes one file per property.
 

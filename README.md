@@ -16,7 +16,7 @@ The sidecar runs up to three loops. Each env var below turns one on. A pod can u
 
 | Loop | Turned on by | What the app gets |
 |---|---|---|
-| AWS | `AWS_BINDINGS` | An AWS credentials file |
+| AWS | `AWS_BINDINGS` or `KEY_BINDINGS` | An AWS credentials file |
 | Entra | `ENTRA_FEDERATED_TOKEN_FILE` | A token file the Azure SDK trades itself |
 | Secrets | `SECRET_BINDINGS` | A secret's value, one file per property |
 
@@ -31,6 +31,13 @@ The sidecar writes temporary AWS credentials to a shared file.
 - **Failure:** it keeps the old file and retries in 30 seconds. Before the first file exists, it retries every 2 seconds.
 
 The STS call needs no signing, because the token is the proof.
+
+### In-cluster services
+
+Some services in the cluster speak an AWS API and issue their own keys, such as an S3 server. `KEY_BINDINGS` puts their keys in the same credentials file, so app code stays the same.
+
+- **Read:** it reads `access-key-id`, `secret-access-key` and `endpoint` from each folder.
+- **Write:** it adds a profile to `CREDS_FILE`. The endpoint goes in a file named `config` in the same folder, which the app finds through `AWS_CONFIG_FILE`.
 
 ## Entra
 
@@ -61,6 +68,7 @@ The pod's startup probe runs `workload-identity-sidecar ready <file>...`. It pas
 | Variable | Description |
 |---|---|
 | `AWS_BINDINGS` | Comma-separated `mountPath:profile` pairs, such as `/bindings/nosql:nosql`. Turns on the AWS loop. |
+| `KEY_BINDINGS` | Comma-separated `mountPath:profile` pairs for in-cluster services, such as `/keys/files:files`. Turns on the AWS loop. |
 | `CREDS_FILE` | Where the AWS credentials file goes, such as `/aws-credentials/credentials`. |
 | `STS_AUDIENCE` | Token audience for AWS, default `sts.amazonaws.com`. It must match a client ID on the AWS identity provider. |
 | `STS_ENDPOINT` | STS endpoint, default `https://sts.us-east-1.amazonaws.com`. The mesh only allows this regional host. |
@@ -76,6 +84,7 @@ The pod's startup probe runs `workload-identity-sidecar ready <file>...`. It pas
 |---|---|
 | `/var/run/secrets/spiffe.io/` | The SPIRE socket, `api.sock`, from the SPIFFE CSI driver. |
 | Each AWS binding `mountPath` | `role-arn`, from the binding Secret. |
+| Each `KEY_BINDINGS` `mountPath` | `access-key-id`, `secret-access-key` and `endpoint`. |
 | Folder of `CREDS_FILE` | A writable emptyDir shared with the app. |
 | Folder of `ENTRA_FEDERATED_TOKEN_FILE` | A writable emptyDir shared with the app. |
 | Each `SECRET_BINDINGS` binding folder | `role-arn`, `secret-id` and `region`, from the binding Secret, read-only. |
