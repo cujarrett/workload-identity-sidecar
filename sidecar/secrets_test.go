@@ -34,6 +34,21 @@ func TestParse(t *testing.T) {
 			value:   `{"API_TOKEN":{"nested":"x"}}`,
 			wantErr: "not a flat JSON object",
 		},
+		{
+			name:    "a key cannot leave the output folder",
+			value:   `{"../aws/credentials":"x"}`,
+			wantErr: "cannot be a file name",
+		},
+		{
+			name:    "a key cannot be the parent folder",
+			value:   `{"..":"x"}`,
+			wantErr: "cannot be a file name",
+		},
+		{
+			name:    "a key cannot release the app early",
+			value:   `{"API_TOKEN":"t","ready":"true"}`,
+			wantErr: "cannot be a file name",
+		},
 	}
 
 	for _, tt := range tests {

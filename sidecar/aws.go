@@ -171,6 +171,10 @@ func addKeyProfile(b awsBinding, creds, config *strings.Builder) error {
 	if err != nil {
 		return err
 	}
+	// A line break would let one value add settings of its own to the file.
+	if strings.ContainsAny(keyID+secret+endpoint, "\r\n") {
+		return errors.New("a key or endpoint holds a line break")
+	}
 	fmt.Fprintf(creds, "[%s]\naws_access_key_id = %s\naws_secret_access_key = %s\n\n", b.profile, keyID, secret)
 	fmt.Fprintf(config, "[profile %s]\nendpoint_url = %s\n\n", b.profile, endpoint)
 	return nil

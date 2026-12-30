@@ -108,6 +108,13 @@ func parse(value string) (map[string]string, error) {
 	if len(props) == 0 {
 		return nil, errors.New("waiting for value - secret holds no properties")
 	}
+	for key := range props {
+		// Each key becomes a file name. A path could leave the output folder,
+		// and "ready" is the file that releases the app.
+		if key == "" || key == "." || key == ".." || key == "ready" || strings.Contains(key, "/") {
+			return nil, fmt.Errorf("secret property %q cannot be a file name", key)
+		}
+	}
 	return props, nil
 }
 
@@ -139,7 +146,8 @@ func (l *secretsLoop) fetch(ctx context.Context, b secretBinding) (string, error
 		return "", errors.New("waiting for value - owner has not set one yet")
 	}
 	if err != nil {
-		return "", fmt.Errorf("getting secret value: %w", err)
+		// The code only. The full message holds the account ID, and these logs ship to Loki.
+		return "", fmt.Errorf("getting secret value: %s", errorCode(err))
 	}
 	if out.SecretString == nil {
 		return "", errors.New("secret holds binary data, which the platform does not deliver")

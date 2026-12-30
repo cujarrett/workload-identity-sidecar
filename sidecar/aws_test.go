@@ -215,3 +215,28 @@ func TestAWSRefreshWaitsForKeyFiles(t *testing.T) {
 		t.Error("wrote a credentials file with no key in it")
 	}
 }
+
+func TestAWSRefreshRefusesLineBreakInKey(t *testing.T) {
+	dir := t.TempDir()
+	for name, value := range map[string]string{
+		"access-key-id":     "id",
+		"secret-access-key": "key\ncredential_process = /bin/sh",
+		"endpoint":          "https://s3.example.com",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	credsFile := filepath.Join(t.TempDir(), "credentials")
+	l := &awsLoop{
+		keyBindings: []awsBinding{{dir, "files"}},
+		credsFile:   credsFile,
+		logger:      quietLogger(),
+	}
+	if err := l.refresh(context.Background()); err == nil {
+		t.Fatal("expected an error for a value with a line break")
+	}
+	if _, err := os.Stat(credsFile); err == nil {
+		t.Error("wrote a credentials file from a value with a line break")
+	}
+}
