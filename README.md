@@ -12,13 +12,14 @@ SPIRE gives every pod a short-lived signed token, called a JWT-SVID. It proves w
 
 The sidecar is one Go binary. It gets tokens from the local SPIRE agent over the Workload API socket.
 
-The sidecar runs up to three loops. Each env var below turns one on. A pod can use any mix of them.
+The sidecar runs up to four loops. Each env var below turns one on. A pod can use any mix of them.
 
 | Loop | Turned on by | What the app gets |
 |---|---|---|
 | AWS | `AWS_BINDINGS` or `KEY_BINDINGS` | An AWS credentials file |
 | Entra | `ENTRA_FEDERATED_TOKEN_FILE` | A token file the Azure SDK trades itself |
 | Secrets | `SECRET_BINDINGS` | A secret's value, one file per property |
+| Postgres | `POSTGRES_BINDING` | An AWS database on `127.0.0.1:5432`, already signed in |
 
 ## AWS
 
@@ -63,6 +64,18 @@ A secret with no value yet has nothing to write, so the fetcher waits. It writes
 
 The pod's startup probe runs `workload-identity-sidecar ready <file>...`. It passes once every named `ready` file exists, so the app never starts against an empty `/secrets` directory.
 
+## Postgres
+
+The sidecar listens on `127.0.0.1:5432` and passes each connection to an AWS RDS database. The app uses the same code and binding keys as it does for the in-cluster database. RDS has no sign-in proxy of its own that works outside AWS, so this one is built in.
+
+- **App side:** no password and no TLS. The traffic stays inside the pod.
+- **Check:** it verifies the server's certificate against the roots in the binding before it sends anything.
+- **Sign-in:** it trades the pod's SPIRE token for AWS credentials, then makes a 15-minute database token for each new connection.
+- **After that:** it copies bytes. An open connection outlives its token.
+- **Failure:** the app gets a normal Postgres error that holds the reason.
+
+The database user needs the `rds_iam` role. RDS refuses a token without it.
+
 ## Environment variables
 
 | Variable | Description |
@@ -76,6 +89,7 @@ The pod's startup probe runs `workload-identity-sidecar ready <file>...`. It pas
 | `ENTRA_AUDIENCE` | Token audience for Entra, default `api://AzureADTokenExchange`. Microsoft sets this value. |
 | `ENTRA_REFRESH_INTERVAL` | Seconds between Entra token refreshes, default `240`. |
 | `SECRET_BINDINGS` | Comma-separated `bindingDir:outputDir` pairs, such as `/bindings/managed-secret-orders:/secrets/orders`. The binding is read-only, so the value needs a second, writable path. Turns on the Secrets loop. |
+| `POSTGRES_BINDING` | Folder of the database binding, such as `/bindings/sql`. Turns on the Postgres loop. |
 | `SPIFFE_SOCKET` | SPIRE socket path, default `/var/run/secrets/spiffe.io/api.sock`. |
 
 ## Volumes expected
@@ -85,6 +99,7 @@ The pod's startup probe runs `workload-identity-sidecar ready <file>...`. It pas
 | `/var/run/secrets/spiffe.io/` | The SPIRE socket, `api.sock`, from the SPIFFE CSI driver. |
 | Each AWS binding `mountPath` | `role-arn`, from the binding Secret. |
 | Each `KEY_BINDINGS` `mountPath` | `access-key-id`, `secret-access-key` and `endpoint`. |
+| `POSTGRES_BINDING` folder | `role-arn`, `username`, `certificates` and `endpoint` (`host:port` of the real database). |
 | Folder of `CREDS_FILE` | A writable emptyDir shared with the app. |
 | Folder of `ENTRA_FEDERATED_TOKEN_FILE` | A writable emptyDir shared with the app. |
 | Each `SECRET_BINDINGS` binding folder | `role-arn`, `secret-id` and `region`, from the binding Secret, read-only. |

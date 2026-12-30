@@ -53,6 +53,10 @@ func main() {
 		loops = append(loops, l.run)
 	}
 
+	if dir := os.Getenv("POSTGRES_BINDING"); dir != "" {
+		loops = append(loops, newPostgresLoop(dir, logger, fetchSVID).run)
+	}
+
 	if len(loops) == 0 {
 		logger.Info("no bindings configured, nothing to do")
 		<-ctx.Done()
